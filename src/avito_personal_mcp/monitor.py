@@ -203,9 +203,10 @@ class WatchStore:
                 if old["config"] != encoded:
                     con.execute("DELETE FROM seen WHERE watch_id=?", (watch_id,))
                     con.execute("DELETE FROM events WHERE watch_id=?", (watch_id,))
+                    con.execute("DELETE FROM monitor_runs WHERE watch_id=?", (watch_id,))
                     con.execute(
-                        "UPDATE watches SET config=?,initialized=0,next_due=0,error=NULL "
-                        "WHERE id=?",
+                        "UPDATE watches SET config=?,initialized=0,next_due=0,error=NULL,"
+                        "counts='{}',last_attempt=NULL,last_success=NULL WHERE id=?",
                         (encoded, watch_id),
                     )
             else:

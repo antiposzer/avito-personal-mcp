@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import time
 
 import pytest
 
@@ -181,6 +182,71 @@ def test_pause_and_changed_criteria(tmp_path):
     changed = store.save(validate_config("Changed"), wid)
     assert changed["initialized"] == 0
     assert not changed["enabled"]
+
+
+async def test_save_clears_diagnostics_from_previous_criteria(tmp_path):
+    store = WatchStore(tmp_path / "state.db")
+    config = validate_config("Original query")
+    wid = store.save(config)["id"]
+    source = Source([listing()])
+    manager = MonitorManager(store, lambda: source)
+    now = NOW.timestamp()
+    assert await manager.poll_once(now)
+    source.items = [listing(2)]
+    assert await manager.poll_once(now + 301)
+    assert [event["listing_id"] for event in store.events(watch_id=wid)] == ["2"]
+
+    other_id = store.save(validate_config("Another query"))["id"]
+    assert store.claim(now + 602)["id"] == other_id
+    store.finish(other_id, None, {"observed": 3}, now + 602)
+    assert store.claim(now + 603)["id"] == wid
+    store.finish(wid, "search_failed", {"observed": 0}, now + 603)
+    store.enable(wid, False)
+    before, other = store.list()
+    assert before["last_result_counts"]["new_events"] == 1
+    assert len(before["recent_runs"]) == 3
+    assert store.save(config, wid) == before
+
+    updated = validate_config("Original query", condition="used")
+    changed = store.save(updated, wid)
+    assert changed == dict(
+        before,
+        config=updated,
+        initialized=0,
+        next_due=0,
+        error=None,
+        counts={},
+        last_attempt=None,
+        last_success=None,
+        recent_runs=[],
+        last_result_counts=None,
+    )
+    assert store.events(watch_id=wid) == []
+    assert WatchStore(store.path).list() == [changed, other]
+
+    store.enable(wid, True)
+    source.items = [dict(listing(2), condition="Б/у")]
+    assert await manager.poll_once(now + 604)
+    current = store.list()[0]
+    assert current["last_success"] == now + 604
+    assert len(current["recent_runs"]) == 1
+    assert current["last_result_counts"]["observed"] == 1
+    assert store.events(watch_id=wid) == []
+
+
+def test_save_rejects_unknown_or_claimed_watch_without_modifying_state(tmp_path):
+    store = WatchStore(tmp_path / "state.db")
+    wid = store.save(validate_config("Original query"))["id"]
+    assert store.claim(time())["id"] == wid
+    before = store.list()
+    updated = validate_config("Updated query")
+
+    with pytest.raises(ValueError, match="watch not found"):
+        store.save(updated, "missing-watch")
+    with pytest.raises(ValueError, match="watch is being checked"):
+        store.save(updated, wid)
+
+    assert store.list() == before
 
 
 @pytest.mark.asyncio
