@@ -14,6 +14,7 @@ from playwright.async_api import Page
 
 from avito_personal_mcp.navigation import (
     PrivatePageStateError,
+    canonical_same_origin_url,
     has_authenticated_marker,
     validate_private_page_state,
 )
@@ -26,14 +27,19 @@ class ListingsDiscoveryError(RuntimeError):
 
 
 def normalize_listing(raw: dict[str, Any], origin: str) -> dict[str, Any]:
-    """Normalize one listing record collected from the profile DOM."""
+    """Normalize a profile card, retaining its metadata when the link is unusable."""
 
     listing_id = raw.get("id")
     if not isinstance(listing_id, str) or not listing_id.isdigit():
         raise ListingsDiscoveryError("Listing card has no valid numeric id")
 
     href = raw.get("href")
-    url = urljoin(origin, href) if isinstance(href, str) and href else None
+    url = None
+    if isinstance(href, str) and href.strip():
+        try:
+            url = canonical_same_origin_url(urljoin(origin, href), origin)
+        except ValueError:
+            pass
 
     title = raw.get("title")
     if isinstance(title, str):
