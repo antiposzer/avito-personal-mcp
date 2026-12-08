@@ -504,9 +504,15 @@ class MonitorManager:
                         counts["seller_types"][seller_kind] = (
                             counts["seller_types"].get(seller_kind, 0) + 1
                         )
-                        item["publication"] = {
+                        detail_publication = {
                             k: detail.get(k) for k in ("date", "date_iso", "date_precision")
                         }
+                        # The detail page can omit the time or show only the day.
+                        if detail_publication["date_iso"] and (
+                            detail_publication["date_precision"] in {"minute", "second"}
+                            or item["publication"]["date_precision"] not in {"minute", "second"}
+                        ):
+                            item["publication"] = detail_publication
                     # A candidate fresh when captured must not age out while
                     # loading its description or waiting for the detail budget.
                     matches, reason = assess(item, config, moment, snapshot.get("city_slug"))
