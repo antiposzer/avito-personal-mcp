@@ -108,6 +108,42 @@ async def test_watches_shows_filter_and_source_failure_instead_of_healthy_status
 
 
 @pytest.mark.asyncio
+async def test_watches_before_first_success_does_not_show_zero_matches(panel):
+    Transport.updates = [update("/watches")]
+    await panel.poll_once()
+    text = Transport.calls[-1][1]["text"]
+    assert "ещё не проверялся" in text
+    assert "Успешных проверок пока нет." in text
+    assert "Последний результат" not in text
+    assert Source.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("later_error, paused", [(False, False), (True, False), (False, True)])
+async def test_watches_dates_real_zero_results_and_preserves_state(panel, later_error, paused):
+    watch = panel.store.list()[0]
+    now = time.time()
+    completed = now - 7230
+    panel.store.claim(completed)
+    panel.store.finish(watch["id"], None, {"observed": 0, "new_events": 0}, completed)
+    if later_error:
+        panel.store.claim(now)
+        panel.store.finish(watch["id"], "source_unavailable", {"observed": 5}, now)
+    if paused:
+        panel.store.enable(watch["id"], False)
+
+    Transport.updates = [update("/watches")]
+    await panel.poll_once()
+    text = Transport.calls[-1][1]["text"]
+    assert "Последняя успешная проверка:" in text
+    assert "120 мин. назад" in text
+    assert "Последний результат: найдено 0" in text
+    assert ("ошибка проверки" in text) is later_error
+    assert ("на паузе" in text) is paused
+    assert Source.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_callbacks_prompt_for_query_and_latest_uses_cache(panel):
     Transport.updates = [
         {

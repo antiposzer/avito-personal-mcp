@@ -248,14 +248,18 @@ class BotPanel:
         elif command == "/watches":
             watches = self.store.list()
             lines = ["Мои сохранённые поиски"]
+            now = time.time()
             for watch in watches[:10]:
                 c = watch["config"]
+                last_success = watch["last_success"]
                 state = (
                     "на паузе"
                     if not watch["enabled"]
                     else "ошибка проверки"
                     if watch["error"]
-                    else "работает"
+                    else "ещё не проверялся"
+                    if last_success is None
+                    else "включён"
                 )
                 lines.append(f"• {c['query']} — {c['city'] or 'все города'}; {state}")
                 seller = {"any": "любые", "private": "частные", "shop": "магазины"}
@@ -269,12 +273,22 @@ class BotPanel:
                     lines.append(
                         "Проверка не прошла: " + ERROR_LABELS.get(code, "источник недоступен")
                     )
-                result = watch.get("last_result_counts") or watch["counts"]
-                lines.append(
-                    f"Последний результат: найдено {result.get('observed', 0)}, "
-                    f"новых совпадений {result.get('new_events', 0)}, "
-                    f"отсеяно {result.get('rejected', 0)}."
-                )
+                if last_success is None:
+                    lines.append("Успешных проверок пока нет.")
+                    continue
+                stamp = datetime.fromtimestamp(last_success, SARATOV).strftime("%d.%m.%Y %H:%M")
+                age_minutes = int(max(0, now - last_success) // 60)
+                age = "меньше минуты назад" if age_minutes == 0 else f"{age_minutes} мин. назад"
+                lines.append(f"Последняя успешная проверка: {stamp} (Саратов), {age}.")
+                result = watch.get("last_result_counts")
+                if result is None and not watch["error"]:
+                    result = watch["counts"]
+                if result is not None:
+                    lines.append(
+                        f"Последний результат: найдено {result.get('observed', 0)}, "
+                        f"новых совпадений {result.get('new_events', 0)}, "
+                        f"отсеяно {result.get('rejected', 0)}."
+                    )
             await self.send("\n".join(lines) if watches else "Сохранённых поисков пока нет.")
         else:
             return "ignored"
