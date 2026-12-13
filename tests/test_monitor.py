@@ -285,3 +285,28 @@ def test_finished_schedule_and_rate_limit_backoff_are_independent(tmp_path):
     store.finish(wid, "rate_limited", {}, NOW.timestamp() + 340)
     assert store.list()[0]["next_due"] == NOW.timestamp() + 2140
     assert store.claim(NOW.timestamp() + 2139) is None
+
+
+def test_publication_time_uses_listing_date_timezone_and_precision():
+    reading_time = datetime.fromisoformat("2026-10-11T08:00:00.850000+00:00")
+    date = publication_time("5 минут назад", reading_time)
+    assert date["date_iso"] == "2026-10-11T11:55:00.850000+04:00"
+    assert date["date_observed_at"] == "2026-10-11T12:00:00+04:00"
+    assert date["date_precision"] == "minute"
+    assert date["date_parse_status"] == "resolved"
+
+
+def test_publication_time_leaves_missing_and_out_of_range_dates_unresolved():
+    missing = publication_time(None, NOW)
+    assert (missing["date"], missing["date_iso"], missing["date_parse_status"]) == (
+        None,
+        None,
+        "missing",
+    )
+    label = "31622401 секунд назад"
+    outside = publication_time(label, NOW)
+    assert (outside["date"], outside["date_iso"], outside["date_parse_status"]) == (
+        label,
+        None,
+        "unresolved",
+    )
