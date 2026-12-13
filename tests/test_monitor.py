@@ -1,7 +1,10 @@
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from avito_personal_mcp.monitor import (
     SARATOV,
@@ -272,6 +275,119 @@ async def test_run_history_distinguishes_shop_from_unknown_and_keeps_last_good_c
     assert watch["counts"]["error_code"] == "search_unavailable"
     assert len(watch["recent_runs"]) == 3
     assert "private token" not in str(watch)
+
+
+@pytest.mark.parametrize(
+    ("search_date", "detail_date", "expected_date", "expected_rejections"),
+    [
+        ("5 минут назад", None, "2026-10-11T12:00:00+04:00", {}),
+        ("5 минут назад", "неизвестно", "2026-10-11T12:00:00+04:00", {}),
+        ("5 минут назад", "сегодня", "2026-10-11T12:00:00+04:00", {}),
+        (None, "сегодня в 12:04", "2026-10-11T12:04:00+04:00", {}),
+        ("5 минут назад", "сегодня в 11:50", None, {"publication_time_outside_window": 1}),
+        (None, "сегодня", None, {"publication_time_unknown": 1}),
+    ],
+)
+async def test_poll_once_uses_precise_publication_time_after_loading_detail(
+    tmp_path, search_date, detail_date, expected_date, expected_rejections,
+):
+    observed_at = NOW + timedelta(minutes=5)
+    store = WatchStore(tmp_path / "publication.db")
+    wid = store.save(validate_config("Phone", seller_type="private", max_age_minutes=5))["id"]
+    source = Source(
+        [],
+        details={
+            "description": "Продаю свой телефон, пользовался сам.",
+            **publication_time(detail_date, observed_at),
+        },
+    )
+    manager = MonitorManager(store, lambda: source)
+    assert await manager.poll_once(NOW.timestamp()) is True
+    assert store.events(watch_id=wid) == []
+
+    source.items = [dict(listing(2), date=search_date)]
+    assert await manager.poll_once(observed_at.timestamp()) is True
+    assert source.opened == 1
+    events = store.events(watch_id=wid)
+    if expected_date is None:
+        assert events == []
+    else:
+        assert [event["listing_id"] for event in events] == ["2"]
+        published = events[0]["payload"]["publication"]
+        assert published["date_iso"] == expected_date
+        assert published["date_precision"] == "minute"
+    watch = store.list()[0]
+    assert watch["error"] is None
+    assert watch["counts"]["new_events"] == len(events)
+    assert watch["counts"]["rejected_by_reason"] == expected_rejections
+
+
+async def test_monitor_events_preserve_precise_search_publication_over_stdio(tmp_path):
+    startup = """
+import anyio
+
+from test_monitor import Source, listing
+
+from avito_personal_mcp import server
+from avito_personal_mcp.monitor import MonitorManager, WatchStore, validate_config
+
+store = WatchStore()
+source = Source([], details={"description": "Продаю свой телефон, пользовался сам."})
+server._monitor = MonitorManager(store, lambda: source)
+
+async def run_searches():
+    store.save(validate_config("Phone", seller_type="private", max_age_minutes=5))
+    # A future clock keeps the live server's worker from claiming a third run.
+    clock = 3786912000
+    await server._monitor.poll_once(clock)
+    source.items = [listing(2)]
+    await server._monitor.poll_once(clock + 300)
+
+anyio.run(run_searches)
+server.main()
+"""
+    database = tmp_path / "mcp-monitor.db"
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", startup],
+        cwd=Path(__file__).parent,
+        env={"AVITO_MCP_MONITOR_DB": str(database), "PYTHONUTF8": "1"},
+    )
+    async with stdio_client(parameters) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        tools = {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
+        assert tools["avito_monitor_list"]["properties"] == {}
+        assert set(tools["avito_monitor_events"]["properties"]) == {"after_id", "watch_id", "limit"}
+        listed = await session.call_tool("avito_monitor_list", {})
+        assert not listed.is_error
+        assert listed.structured_content["status"] == "ok"
+        [watch] = listed.structured_content["watches"]
+        assert watch["counts"]["new_events"] == 1
+
+        feed = await session.call_tool("avito_monitor_events", {"watch_id": watch["id"]})
+        assert not feed.is_error
+        assert feed.structured_content["status"] == "ok"
+        [event] = feed.structured_content["events"]
+        assert event["listing_id"] == "2"
+        assert event["watch_id"] == watch["id"]
+        assert event["found_at"] == 3786912300
+        assert event["payload"]["publication"]["date_iso"] == datetime.fromtimestamp(
+            3786912000, SARATOV
+        ).isoformat()
+        cursor = feed.structured_content["next_cursor"]
+        assert cursor == event["id"]
+        empty = await session.call_tool("avito_monitor_events", {"after_id": cursor})
+        assert not empty.is_error
+        assert empty.structured_content == {"status": "ok", "events": [], "next_cursor": cursor}
+
+        invalid = await session.call_tool("avito_monitor_events", {"after_id": -1})
+        assert not invalid.is_error
+        assert invalid.structured_content == {
+            "status": "invalid_request",
+            "message": "invalid event cursor or limit",
+        }
+
+    assert WatchStore(database).events(watch_id=watch["id"]) == [event]
 
 
 def test_finished_schedule_and_rate_limit_backoff_are_independent(tmp_path):
