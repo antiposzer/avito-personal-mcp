@@ -20,6 +20,7 @@ from avito_personal_mcp.listing_detail import ListingDetailError, discover_listi
 from avito_personal_mcp.listings import ListingsDiscoveryError, discover_own_listings
 from avito_personal_mcp.monitor import MonitorManager, validate_config
 from avito_personal_mcp.monitor_panel import MonitorPanel
+from avito_personal_mcp.navigation import is_same_origin
 from avito_personal_mcp.profile import ProfileDiscoveryError, discover_current_profile
 from avito_personal_mcp.search import SearchDiscoveryError, search_avito, validate_city
 from avito_personal_mcp.send_message import (
@@ -158,7 +159,8 @@ async def avito_selfcheck() -> dict[str, object]:
 
     This diagnostic is intentionally non-invasive. It only reports aggregate
     tab counts and whether an Avito tab is currently visible; page URLs and
-    titles are not returned to the MCP client.
+    titles are not returned to the MCP client. Avito tabs are counted using
+    the configured origin, as in the other tools.
     """
 
     settings = Settings.from_env()
@@ -172,13 +174,13 @@ async def avito_selfcheck() -> dict[str, object]:
             "message": f"Could not connect to Chrome CDP: {type(exc).__name__}",
         }
 
-    avito_pages = [page for page in pages if "avito.ru" in page["url"]]
+    avito_pages = sum(is_same_origin(page["url"], settings.avito_origin) for page in pages)
     return {
         "status": "ok" if avito_pages else "chrome_connected_no_avito_tab",
         "version": __version__,
         "cdp_url": settings.cdp_url,
         "open_pages": len(pages),
-        "avito_pages": len(avito_pages),
+        "avito_pages": avito_pages,
     }
 
 
