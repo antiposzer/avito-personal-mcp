@@ -80,3 +80,50 @@ def test_missing_date_is_explicit(text):
 def test_naive_clock_is_rejected_instead_of_using_host_timezone():
     with pytest.raises(ValueError, match="timezone"):
         parse_listing_date("вчера в 09:15", datetime(2026, 10, 6, 22, 30))
+
+
+@pytest.mark.parametrize(
+    ("text", "iso", "precision"),
+    [
+        ("· 1 секунду назад", "2026-10-06T22:29:59+04:00", "second"),
+        ("5 МИНУТ НАЗАД", "2026-10-06T22:25:00+04:00", "minute"),
+        ("2 часа назад", "2026-10-06T20:30:00+04:00", "minute"),
+        ("0 секунд назад", "2026-10-06T22:30:00+04:00", "second"),
+        ("31622400 секунд назад", "2025-10-05T22:30:00+04:00", "second"),
+    ],
+)
+def test_elapsed_labels_use_the_observation_time(text, iso, precision):
+    result = parse_listing_date(text, REFERENCE.astimezone(UTC))
+    assert result == {
+        "date": text.lstrip("· "),
+        "date_iso": iso,
+        "date_precision": precision,
+        "date_observed_at": "2026-10-06T22:30:00+04:00",
+        "date_timezone": "Europe/Saratov",
+        "date_year_inferred": False,
+        "date_parse_status": "resolved",
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "31622401 секунд назад",
+        "99999999999999999 часов назад",
+        "-1 минуту назад",
+        "5 минут назад · 100 просмотров",
+    ],
+)
+def test_invalid_elapsed_labels_preserve_unresolved_text(text):
+    result = parse_listing_date(text, REFERENCE)
+    assert (result["date"], result["date_iso"], result["date_precision"]) == (text, None, None)
+    assert result["date_parse_status"] == "unresolved"
+
+
+def test_elapsed_label_cannot_underflow_the_calendar():
+    result = parse_listing_date("1 секунду назад", datetime(1, 1, 1, tzinfo=SARATOV))
+    assert (result["date"], result["date_iso"], result["date_parse_status"]) == (
+        "1 секунду назад",
+        None,
+        "unresolved",
+    )

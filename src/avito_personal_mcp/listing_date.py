@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 TIMEZONE_NAME = "Europe/Saratov"
@@ -52,6 +52,23 @@ def parse_listing_date(raw: str | None, observed_at: datetime | None = None) -> 
     hours = minutes = None
     inferred = False
     try:
+        elapsed = re.fullmatch(r"(\d+)\s+(секунд[ауы]?|минут[ауы]?|час(?:а|ов)?)\s+назад", label)
+        if elapsed:
+            seconds, unit = int(elapsed[1]), elapsed[2]
+            if unit.startswith("минут"):
+                seconds *= 60
+            elif unit.startswith("час"):
+                seconds *= 3600
+            if seconds > 366 * 86400:
+                return result
+            stamp = reference.astimezone(UTC) - timedelta(seconds=seconds)
+            result.update(
+                date_iso=stamp.astimezone(SARATOV).isoformat(),
+                date_precision="second" if unit.startswith("секунд") else "minute",
+                date_parse_status="resolved",
+            )
+            return result
+
         relative = re.fullmatch(r"(сегодня|вчера|позавчера)(?:\s+в\s+(\d{1,2}):(\d{2}))?", label)
         days_ago = re.fullmatch(r"(\d+)\s+(?:день|дня|дней)\s+назад", label)
         calendar = re.fullmatch(

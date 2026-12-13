@@ -11,7 +11,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -87,23 +87,7 @@ def validate_config(
 
 def publication_time(raw: str | None, observed_at: datetime) -> dict:
     """Resolve supported relative labels; never substitute discovery time."""
-    result = parse_listing_date(raw, observed_at)
-    label = " ".join((raw or "").split()).lstrip("·• ").casefold()
-    match = re.fullmatch(r"(\d+)\s+(секунд[ауы]?|минут[ауы]?|час(?:а|ов)?)\s+назад", label)
-    if match:
-        amount = int(match[1])
-        unit = match[2]
-        seconds = amount * (
-            1 if unit.startswith("секунд") else 60 if unit.startswith("минут") else 3600
-        )
-        if seconds <= 366 * 86400:
-            stamp = observed_at - timedelta(seconds=seconds)
-            result.update(
-                date_iso=stamp.isoformat(),
-                date_precision="second" if unit.startswith("секунд") else "minute",
-                date_parse_status="resolved",
-            )
-    return result
+    return parse_listing_date(raw, observed_at)
 
 
 def condition_kind(item: dict) -> str:
