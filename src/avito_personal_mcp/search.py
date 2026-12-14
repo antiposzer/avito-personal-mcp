@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, TypedDict
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from playwright.async_api import Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -16,7 +16,7 @@ class SearchDiscoveryError(RuntimeError):
     """Raised when Avito search results cannot be resolved or parsed safely."""
 
 
-LISTING_ID_RE = re.compile(r"_(\d+)(?:\?|$)")
+LISTING_ID_RE = re.compile(r"_(\d+)$")
 PRICE_TEXT_RE = re.compile(r"\d[\d\s\u00a0]*")
 
 # These values are not URL parameters. They are the data markers observed on
@@ -259,7 +259,7 @@ def normalize_search_result(raw: dict[str, Any], origin: str) -> dict[str, Any]:
 
     listing_id = raw.get("id")
     if not isinstance(listing_id, str) or not listing_id.isdigit():
-        match = LISTING_ID_RE.search(href)
+        match = LISTING_ID_RE.search(urlsplit(safe_url).path)
         if not match:
             raise SearchDiscoveryError("Search result has no valid numeric id")
         listing_id = match.group(1)
