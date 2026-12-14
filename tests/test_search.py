@@ -128,6 +128,35 @@ def test_normalize_search_result_extracts_id_from_observed_href() -> None:
     assert result["url"] == "https://www.avito.ru/syktyvkar/noutbuki/noutbuk_8361138738"
 
 
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/search?redirect=/item_99999",
+        "/search#item_99999",
+        "/item_99999/details",
+    ],
+)
+def test_normalize_search_result_requires_fallback_id_at_end_of_path(href: str) -> None:
+    with pytest.raises(SearchDiscoveryError, match="no valid numeric id"):
+        normalize_search_result({"href": href}, "https://www.avito.ru")
+
+
+def test_normalize_search_result_ignores_tracking_when_resolving_fallback_id() -> None:
+    result = normalize_search_result(
+        {"href": "/item_12345?redirect=/item_99999#item_77777"},
+        "https://www.avito.ru",
+    )
+    assert (result["id"], result["url"]) == (12345, "https://www.avito.ru/item_12345")
+
+
+def test_normalize_search_result_preserves_explicit_dom_id() -> None:
+    result = normalize_search_result(
+        {"href": "/item?context=tracking", "id": "12345"},
+        "https://www.avito.ru",
+    )
+    assert (result["id"], result["url"]) == (12345, "https://www.avito.ru/item")
+
+
 def test_normalize_search_result_accepts_absolute_same_origin_url() -> None:
     result = normalize_search_result(
         {
