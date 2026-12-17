@@ -11,6 +11,7 @@ from playwright.async_api import Page
 from avito_personal_mcp.navigation import (
     PrivatePageStateError,
     has_authenticated_marker,
+    is_same_origin,
     validate_private_page_state,
 )
 
@@ -54,7 +55,7 @@ def normalize_favorite(raw: dict[str, Any], origin: str) -> dict[str, Any]:
     if not isinstance(links, list):
         raise FavoritesDiscoveryError("Favorite card has no links")
 
-    href: str | None = None
+    url: str | None = None
     title: str | None = None
     for link in links:
         if not isinstance(link, dict):
@@ -62,16 +63,22 @@ def normalize_favorite(raw: dict[str, Any], origin: str) -> dict[str, Any]:
         candidate = link.get("href")
         if not isinstance(candidate, str) or not candidate:
             continue
-        if not _listing_path_matches_id(candidate, listing_id):
+        try:
+            candidate_url = urljoin(origin, candidate)
+        except ValueError:
+            continue
+        if not is_same_origin(candidate_url, origin):
+            continue
+        if not _listing_path_matches_id(candidate_url, listing_id):
             continue
 
-        href = candidate
+        url = candidate_url
         text = _clean(link.get("text"))
         if text:
             title = text
             break
 
-    if href is None:
+    if url is None:
         raise FavoritesDiscoveryError("Favorite card has no listing URL")
 
     lines_raw = raw.get("lines")
@@ -100,7 +107,7 @@ def normalize_favorite(raw: dict[str, Any], origin: str) -> dict[str, Any]:
     return {
         "id": int(listing_id),
         "title": title,
-        "url": urljoin(origin, href),
+        "url": url,
         "price": price,
         "location": location,
         "date": date,
