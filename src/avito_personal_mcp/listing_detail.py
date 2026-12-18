@@ -17,7 +17,7 @@ from avito_personal_mcp.navigation import (
     has_authenticated_marker,
 )
 
-LISTING_ID_RE = re.compile(r"(?:^|_)(\d{4,})(?:$|[/?#])")
+LISTING_ID_RE = re.compile(r"_([0-9]{4,})/?$")
 
 
 class ListingDetailError(RuntimeError):
@@ -27,22 +27,32 @@ class ListingDetailError(RuntimeError):
 def extract_listing_id(value: int | str) -> int:
     """Extract a numeric Avito listing id from an integer, numeric string, or URL."""
 
-    if isinstance(value, int):
-        if value <= 0:
-            raise ListingDetailError("Listing id must be positive")
-        return value
-
-    if not isinstance(value, str):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ListingDetailError("Listing reference must be an id or Avito URL")
 
-    text = value.strip()
-    if text.isdigit():
-        return int(text)
+    if isinstance(value, int):
+        listing_id = value
+    else:
+        text = value.strip()
+        try:
+            if text.isascii() and text.isdecimal():
+                listing_id = int(text)
+            else:
+                parsed = urlparse(text)
+                match = LISTING_ID_RE.search(parsed.path)
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc or not match:
+                    raise ListingDetailError(
+                        "Could not extract listing id from the supplied reference"
+                    )
+                listing_id = int(match.group(1))
+        except ValueError as exc:
+            raise ListingDetailError(
+                "Could not extract listing id from the supplied reference"
+            ) from exc
 
-    match = LISTING_ID_RE.search(urlparse(text).path)
-    if not match:
-        raise ListingDetailError("Could not extract listing id from the supplied reference")
-    return int(match.group(1))
+    if listing_id <= 0:
+        raise ListingDetailError("Listing id must be positive")
+    return listing_id
 
 
 async def resolve_listing_url(page: Page, origin: str, reference: int | str) -> tuple[int, str]:
