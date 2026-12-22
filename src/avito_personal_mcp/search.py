@@ -313,7 +313,7 @@ def _validate_observed_result_options(
     """Fail closed if rendered cards contradict an explicitly requested option."""
 
     has_price_constraint = options["min_price"] is not None or options["max_price"] is not None
-    needs_ordered_price = options["sort"] == "price_asc"
+    needs_ordered_price = options["sort"] in ("price_asc", "price_desc")
     if not has_price_constraint and not needs_ordered_price:
         return
 
@@ -330,8 +330,9 @@ def _validate_observed_result_options(
             raise SearchDiscoveryError("Avito returned a result above the requested maximum price")
         prices.append(price)
 
-    if needs_ordered_price and prices != sorted(prices):
-        raise SearchDiscoveryError("Avito results are not ordered by ascending displayed price")
+    if needs_ordered_price and prices != sorted(prices, reverse=options["sort"] == "price_desc"):
+        direction = "descending" if options["sort"] == "price_desc" else "ascending"
+        raise SearchDiscoveryError(f"Avito results are not ordered by {direction} displayed price")
 
 
 async def _results_ready(page: Page, serp_selector: str, title_selector: str) -> bool:
